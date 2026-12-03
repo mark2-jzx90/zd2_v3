@@ -5,8 +5,10 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.viewinterop.AndroidView
+import android.widget.ListView
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,7 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.bignerdranch.android.zd2_v3.data.AirApi
+import com.bignerdranch.android.zd2_v3.data.WeatherApi
 import com.bignerdranch.android.zd2_v3.data.AppDatabase
 import com.bignerdranch.android.zd2_v3.data.HealthRecord
 import com.bignerdranch.android.zd2_v3.data.UserStore
@@ -54,8 +56,7 @@ private fun App(db: AppDatabase, userStore: UserStore) {
             name = userName,
             latest = records.firstOrNull(),
             onAdd = { screen = Screen.ADD },
-            onHistory = { screen = Screen.HISTORY },
-            onLogout = { userStore.clear(); userName = ""; screen = Screen.LOGIN }
+            onHistory = { screen = Screen.HISTORY }
         )
         Screen.ADD -> AddScreen(
             onBack = { screen = Screen.HOME },
@@ -109,14 +110,13 @@ private fun HomeScreen(
     name: String,
     latest: HealthRecord?,
     onAdd: () -> Unit,
-    onHistory: () -> Unit,
-    onLogout: () -> Unit
+    onHistory: () -> Unit
 ) {
     var airText by rememberSaveable { mutableStateOf("Нажмите кнопку для загрузки") }
     var loading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    Column(Modifier.fillMaxSize().padding(24.dp)) {
+    Column(Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState())) {
         Text("Привет, $name", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
         Card(Modifier.fillMaxWidth()) {
@@ -134,7 +134,7 @@ private fun HomeScreen(
         Spacer(Modifier.height(12.dp))
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
-                Text("Качество воздуха (API)", style = MaterialTheme.typography.titleMedium)
+                Text("УФ и температура (API)", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 Text(airText)
                 Spacer(Modifier.height(8.dp))
@@ -142,14 +142,12 @@ private fun HomeScreen(
                     loading = true
                     airText = "Загрузка..."
                     scope.launch {
-                        airText = try { AirApi.fetch() } catch (e: Exception) { "Ошибка загрузки" }
+                        airText = try { WeatherApi.fetch() } catch (e: Exception) { "Ошибка загрузки" }
                         loading = false
                     }
                 }, enabled = !loading) { Text("Обновить") }
             }
         }
-        Spacer(Modifier.weight(1f))
-        TextButton(onLogout) { Text("Выйти") }
     }
 }
 
@@ -162,7 +160,7 @@ private fun AddScreen(onBack: () -> Unit, onSave: (HealthRecord) -> Unit) {
     var error by remember { mutableStateOf("") }
     val moods = listOf("Отлично", "Хорошо", "Нормально", "Плохо")
 
-    Column(Modifier.fillMaxSize().padding(24.dp)) {
+    Column(Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState())) {
         Text("Новая запись", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(pulse, { pulse = it.filter(Char::isDigit) }, label = { Text("Пульс") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
@@ -203,21 +201,48 @@ private fun HistoryScreen(records: List<HealthRecord>, onBack: () -> Unit, onDel
         if (records.isEmpty()) {
             Text("Записей нет")
         } else {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(records, key = { it.id }) { rec ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(rec.date, style = MaterialTheme.typography.titleSmall)
-                            Text("Пульс: ${rec.pulse}, Шаги: ${rec.steps}")
-                            Text("Сон: ${rec.sleep}, Самочувствие: ${rec.mood}")
-                            Spacer(Modifier.height(4.dp))
-                            TextButton(onClick = { onDelete(rec) }) { Text("Удалить") }
-                        }
+            AndroidView(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                factory = { ctx ->
+                    ListView(ctx).apply {
+                        adapter = RecordAdapter(ctx, records, onDelete)
                     }
+                },
+                update = { listView ->
+                    (listView.adapter as RecordAdapter).update(records)
                 }
-            }
+            )
         }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onBack, Modifier.fillMaxWidth()) { Text("Назад") }
+    }
+}
+
+private class RecordAdapter(
+    private val context: android.content.Context,
+    private var items: List<HealthRecord>,
+    private val onDelete: (HealthRecord) -> Unit
+) : android.widget.BaseAdapter() {
+
+    fun update(newItems: List<HealthRecord>) {
+        items = newItems
+        notifyDataSetChanged()
+    }
+
+    override fun getCount(): Int = items.size
+    override fun getItem(position: Int): Any = items[position]
+    override fun getItemId(position: Int): Long = items[position].id.toLong()
+
+    override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup?): android.view.View {
+        val view = convertView ?: android.view.LayoutInflater.from(context)
+            .inflate(com.bignerdranch.android.zd2_v3.R.layout.item_record, parent, false)
+        val rec = items[position]
+        view.findViewById<android.widget.TextView>(com.bignerdranch.android.zd2_v3.R.id.tvDate).text = rec.date
+        view.findViewById<android.widget.TextView>(com.bignerdranch.android.zd2_v3.R.id.tvInfo).text =
+            "Пульс: ${rec.pulse}, Шаги: ${rec.steps}\nСон: ${rec.sleep}, Самочувствие: ${rec.mood}"
+        view.findViewById<android.widget.Button>(com.bignerdranch.android.zd2_v3.R.id.btnDelete).setOnClickListener {
+            onDelete(rec)
+        }
+        return view
     }
 }

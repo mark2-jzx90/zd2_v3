@@ -6,10 +6,9 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-object AirApi {
-    // Лёгкий публичный API без ключа
+object WeatherApi {
     private const val URL_STR =
-        "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=55.7558&longitude=37.6173&current=european_aqi,pm2_5"
+        "https://api.open-meteo.com/v1/forecast?latitude=55.75&longitude=37.62&current=temperature_2m,uv_index"
 
     suspend fun fetch(): String = withContext(Dispatchers.IO) {
         val conn = (URL(URL_STR).openConnection() as HttpURLConnection).apply {
@@ -19,11 +18,19 @@ object AirApi {
         try {
             val text = conn.inputStream.bufferedReader().use { it.readText() }
             val cur = JSONObject(text).getJSONObject("current")
-            val aqi = cur.getInt("european_aqi")
-            val pm = cur.getDouble("pm2_5")
-            "AQI: $aqi, PM2.5: $pm"
+            val temp = cur.getDouble("temperature_2m")
+            val uv = cur.getDouble("uv_index")
+            "Температура: $temp°C\nУФ-индекс: ${uv.toInt()} (${uvLevel(uv)})"
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun uvLevel(uv: Double): String = when {
+        uv < 3 -> "низкий"
+        uv < 6 -> "умеренный"
+        uv < 8 -> "высокий"
+        uv < 11 -> "очень высокий"
+        else -> "экстремальный"
     }
 }
